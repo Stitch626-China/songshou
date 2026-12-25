@@ -77,6 +77,8 @@
     color: var(--ink-2); transition: background-color .18s ease, color .18s ease, border-color .18s ease;
   }
   .icon-btn:hover { background-color: rgba(255,255,255,.06); color: var(--ink); border-color: var(--line); }
+  .icon-btn[data-sound="on"] { color: var(--ink); background-color: rgba(255,255,255,.05); }
+  .icon-btn[data-sound="off"] { color: var(--ink-3); background-color: transparent; }
 
   .hero { margin-bottom: 28px; }
   .hero h1 { font-family: var(--font-serif); font-weight: 700; font-size: 31px; line-height: 1.38; letter-spacing: 0.02em; margin: 0 0 14px; color: var(--ink); }

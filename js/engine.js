@@ -4,7 +4,15 @@
   let noiseBuf = null;
   let masterGain = null;
   let compressor = null;
-  const PENTA = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51, 1567.98];
+  const PENTA = [
+    { f: 523.25, n: 'C5' }, { f: 587.33, n: 'D5' }, { f: 659.25, n: 'E5' }, { f: 783.99, n: 'G5' }, { f: 880.00, n: 'A5' },
+    { f: 1046.50, n: 'C6' }, { f: 1174.66, n: 'D6' }, { f: 1318.51, n: 'E6' }, { f: 1567.98, n: 'G6' },
+    { f: 1318.51, n: 'E6' }, { f: 1174.66, n: 'D6' }, { f: 1046.50, n: 'C6' }, { f: 880.00, n: 'A5' },
+    { f: 1046.50, n: 'C6' }, { f: 1174.66, n: 'D6' }, { f: 1318.51, n: 'E6' }
+  ];
+  function pentaNoteFor(st) {
+    return (st >= 2) ? PENTA[(st - 2) % PENTA.length] : null;
+  }
   let streak = 0;
   let lastDropAt = 0;
 
@@ -91,7 +99,7 @@
   }
 
   function currentStreak() {
-    return (performance.now() - lastDropAt < 1450) ? streak : 0;
+    return (performance.now() - lastDropAt < 1650) ? streak : 0;
   }
 
   function resetStreak() {
@@ -105,7 +113,8 @@
     const s = currentStreak();
     if (state.prefs.fxComboPitch && s >= 2) {
       el.hidden = false;
-      el.textContent = '连击 ×' + s;
+      const pn = pentaNoteFor(s);
+      el.textContent = '连击 ×' + s + (pn ? ' · ' + pn.n : '');
     } else {
       el.hidden = true;
     }
@@ -114,15 +123,15 @@
   const SFX = {
     drop() {
       const nowT = performance.now();
-      streak = (nowT - lastDropAt < 1450) ? streak + 1 : 1;
+      streak = (nowT - lastDropAt < 1650) ? streak + 1 : 1;
       lastDropAt = nowT;
       // 撕纸声 + 剪刀高频瞬态 + 胸腔低音下潜
       noiseBurst(0.16, 3800, 620, 2.1, 0.26, 0, -0.55);
       tone(2900, 1500, 0.024, 'square', 0.028, 0, -0.5);
       tone(128, 36, 0.3, 'sine', 0.34, 0.008, -0.3);
       if (state.prefs.fxComboPitch && streak >= 2) {
-        const idx = Math.min(streak - 2, PENTA.length - 1);
-        const f = PENTA[idx];
+        const pn = pentaNoteFor(streak);
+        const f = pn ? pn.f : 523.25;
         tone(f, f, 0.3, 'triangle', 0.13, 0.025, -0.15 + Math.min(0.4, streak * 0.06));
         tone(f * 2, f * 2, 0.18, 'sine', 0.045, 0.025, -0.1);
       }

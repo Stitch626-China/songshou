@@ -21,7 +21,8 @@
     }));
     state.session = {
       mode: 'bookmark',
-      title: '我的浏览器书签',
+      singleMode: false,
+      title: '浏览器书签',
       items,
       initialIds: new Set(items.map(i => i.uid)),
       expandedStackId: null,
@@ -48,6 +49,7 @@
     });
     state.session = {
       mode: 'pack',
+      singleMode: true,
       title: pack.name,
       items,
       initialIds: new Set(items.map(i => i.uid)),
@@ -76,7 +78,8 @@
       bmItems: clone(state.bmItems),
       boxes: clone(state.boxes),
       items: state.session ? clone(state.session.items) : null,
-      expandedStackId: state.session ? state.session.expandedStackId : null
+      expandedStackId: state.session ? state.session.expandedStackId : null,
+      singleMode: state.session ? state.session.singleMode : false
     });
     if (undoStack.length > 25) undoStack.shift();
   }
@@ -90,6 +93,7 @@
     if (state.session && snap.items) {
       state.session.items = snap.items;
       state.session.expandedStackId = snap.expandedStackId;
+      state.session.singleMode = !!snap.singleMode;
       state.session.peek = false;
     }
     clearTimeout(actionUnlockTimer);
@@ -110,10 +114,11 @@
     const desk = state.session.items.filter(i => i.status === 'desk');
     if (!desk.length) return null;
 
-    if (state.session.expandedStackId !== null) {
-      const inStack = desk.filter(i => i.stackId === state.session.expandedStackId);
+    if (state.session.singleMode || state.session.expandedStackId !== null) {
+      const targetId = state.session.singleMode ? desk[0].stackId : state.session.expandedStackId;
+      const inStack = desk.filter(i => i.stackId === targetId);
       if (inStack.length) {
-        return { type: 'single', stackId: state.session.expandedStackId, items: [inStack[0]], remainingInStack: inStack.length };
+        return { type: 'single', stackId: targetId, items: [inStack[0]], remainingInStack: inStack.length };
       }
       state.session.expandedStackId = null;
       state.session.peek = false;
@@ -150,8 +155,8 @@
     setTimeout(() => { try { ghost.remove(); } catch (e) {} }, 340);
   }
 
-  function flyAndApply(direction, mutator, sfxFn, toastMsg, undoLabel, fxKind) {
-    if (state.animating || !state.session) return;
+  function flyAndApply(direction, mutator, sfxFn, toastMsg, undoLabel, fxKind, bypassLock) {
+    if ((state.animating && !bypassLock) || !state.session) return;
     const unit = getCurrentUnit();
     if (!unit) { finishSession(false); return; }
 
@@ -190,12 +195,14 @@
 
     if (toastMsg && state.screen === 'work') showToast(toastMsg, '撤回', doUndo);
 
-    state.animating = true;
-    clearTimeout(actionUnlockTimer);
-    actionUnlockTimer = setTimeout(() => { state.animating = false; }, 70);
+    if (!bypassLock) {
+      state.animating = true;
+      clearTimeout(actionUnlockTimer);
+      actionUnlockTimer = setTimeout(() => { state.animating = false; }, 80);
+    }
   }
 
-  function actionDrop() {
+  function actionDrop(bypassLock) {
     flyAndApply('left', (unit) => {
       const entryItems = unit.items.map(i => ({
         title: i.title, url: i.url || '', source: i.source, year: i.year, tags: clone(i.tags),
@@ -206,18 +213,18 @@
         label: state.session.title, items: entryItems
       });
       unit.items.forEach(it => { it.status = 'cold'; syncBmFromItem(it, 'cold'); });
-    }, SFX.drop, '已丢掉，装进箱子封好（30 天可反悔）', '丢掉', 'drop');
+    }, SFX.drop, '已移入暂存箱（30 天内可恢复）', '移入暂存箱', 'drop', bypassLock);
   }
 
-  function actionKeep() {
+  function actionKeep(bypassLock) {
     const u = getCurrentUnit();
     const msg = u && u.type === 'stack' ? '整摞已留下' : '这张已留下';
     flyAndApply('right', (unit) => {
       unit.items.forEach(it => { it.status = 'kept'; syncBmFromItem(it, 'kept', it.mergeGroup || null); });
-    }, SFX.keep, msg, '留下', 'keep');
+    }, SFX.keep, msg, '留下', 'keep', bypassLock);
   }
 
-  function actionMerge() {
+  function actionMerge(bypassLock) {
     const unit = getCurrentUnit();
     if (!unit) return;
     if (unit.type !== 'stack' || unit.items.length < 2) {
@@ -233,7 +240,7 @@
         it.status = 'kept';
         if (state.session.mode === 'bookmark') syncBmFromItem(it, 'kept', gid, repTitle);
       });
-    }, SFX.merge, '已合并成一组，原链接一个不丢', '合并', 'merge');
+    }, SFX.merge, '已合并成一组，原链接一个不丢', '合并', 'merge', bypassLock);
   }
 
   function finishSession(autoFinished) {
@@ -276,45 +283,43 @@
     const totalActed = droppedItems.length + keptItems.length;
 
     if (totalActed === 0) {
-      lines.push('今天没有急着丢掉什么。愿意停下来看一眼，本身就挺难得。');
-      return { persona: '旁观者清', lines };
+      lines.push('本次没有移除内容。直接结束整理也很正常。');
+      return { persona: '暂未开始', lines };
     }
 
     const dropRatio = droppedItems.length / Math.max(1, totalActed);
-    let persona = '拎得清体质';
-    if (dropRatio >= 0.68) persona = '快刀轻装派';
-    else if (dropRatio <= 0.32) persona = '温柔留守派';
-    else if (mergeGroupsCount >= 2) persona = '合并精简派';
+    let persona = '平衡取舍型';
+    if (dropRatio >= 0.68) persona = '果断精简型';
+    else if (dropRatio <= 0.32) persona = '谨慎保留型';
+    else if (mergeGroupsCount >= 2) persona = '合并整理型';
 
     const dwellLog = s.dwellLog || [];
     let longest = null;
     dwellLog.forEach(d => { if (!longest || d.ms > longest.ms) longest = d; });
     if (longest && longest.ms >= 2800) {
       const short = longest.title.length > 20 ? longest.title.slice(0, 20) + '…' : longest.title;
-      lines.push('在《' + short + '》上停得最久。舍不得很正常，先装进箱子睡 30 天，不急着告别。');
+      lines.push('你在《' + short + '》上停留最久。先放入暂存箱保留 30 天，不需要现在勉强决定。');
     }
 
     const crossDropped = droppedItems.find(i => (i.tags || []).length >= 3);
     if (crossDropped && lines.length < 2) {
-      lines.push('那张标着「' + crossDropped.tags.slice(0, 3).join('、') + '」的东西也被你丢掉了。连标签都替它打架，走了也好。');
+      lines.push('带有「' + crossDropped.tags.slice(0, 3).join('、') + '」多个标签的内容也被移除了。标签重叠的内容往往最耗时。');
     }
 
     if (lines.length < 2) {
-      if (persona === '快刀轻装派') {
-        const stackNote = droppedItems.find(i => i.note);
-        if (stackNote && stackNote.note) lines.push(stackNote.note + '这一刀落得干脆。');
-        else lines.push('丢掉的比留下的多得多。你心里其实早就有数，只是今天有人递了把剪刀。');
-      } else if (persona === '温柔留守派') {
-        lines.push('你留下的比丢掉的多。没关系，认真看过再留下的，就不叫囤积。');
+      if (persona === '果断精简型') {
+        lines.push('移除的内容多于保留的内容，整理方向很明确。');
+      } else if (persona === '谨慎保留型') {
+        lines.push('你保留的比移除的多。经过挑选再留下的内容更有价值。');
       } else if (mergeGroupsCount > 0) {
-        lines.push('把重复的合并成一份，比硬撑着“以后全看”诚实多了。');
+        lines.push('将重复内容合并成一组，条目减少了，原始链接仍然完整保留。');
       } else {
-        lines.push('这一桌收得很稳。桌面空了一块，脑子也跟着松了一点。');
+        lines.push('本次处理节奏平稳。列表清爽了一些，可以随时结束。');
       }
     }
 
     if (untouchedItems.length > 0 && s.mode === 'bookmark') {
-      lines.push('剩下没动的书签已经替你原样放回，下次有兴致再理。');
+      lines.push('未处理的书签已原样保留，不会影响导出结果。');
     }
     return { persona, lines: lines.slice(0, 3) };
   }
@@ -359,35 +364,36 @@
     const bm = bmStats();
 
     const packsHtml = PACKS.map(p => {
+      const totalCount = p.stacks.reduce((n, st) => n + st.items.length, 0);
       const samples = [0, 1, 2].map(si => p.stacks[si] && p.stacks[si].items[0] ? p.stacks[si].items[0].title : '').filter(Boolean);
       return `<button type="button" class="pack-card" data-pack="${p.id}">
         <div class="pack-top">
-          <span class="pack-meta">${p.stacks.length} 小摞 · 点开就丢</span>
+          <span class="pack-meta">${totalCount} 张 · ${p.stacks.length} 个分组</span>
           <span class="pack-arrow" aria-hidden="true">→</span>
         </div>
-        <span class="pack-name">《${esc(p.name)}》</span>
+        <span class="pack-name">${esc(p.name)}</span>
         <p class="pack-desc">${esc(p.desc)}</p>
         <div class="pack-sample">
-          <div class="pack-sample-label">里面长这样</div>
+          <div class="pack-sample-label">内容预览</div>
           ${samples.map(t => `<div class="pack-sample-line">${esc(t)}</div>`).join('')}
         </div>
-        <div class="pack-cta"><span>拆一摞玩玩</span><span class="pack-cta-arrow">→</span></div>
+        <div class="pack-cta"><span>开始整理</span><span class="pack-cta-arrow">→</span></div>
       </button>`;
     }).join('');
 
     let dockExtraBtns = '';
     if (cs.total > 0) {
       const alert = cs.expiredItems > 0;
-      dockExtraBtns += `<button type="button" class="dock-box-btn ${alert ? 'alert' : ''}" id="openBoxBtn">封箱 ${cs.total} 件${alert ? ' · 到期可清' : ''}</button>`;
+      dockExtraBtns += `<button type="button" class="dock-box-btn ${alert ? 'alert' : ''}" id="openBoxBtn">暂存箱 · ${cs.total} 件${alert ? '（含到期）' : ''}</button>`;
     }
     if (state.bmItems.length > 0) {
-      if (bm.desk > 0) dockExtraBtns += `<button type="button" class="btn" id="resumeBmBtn">继续修剪</button>`;
+      if (bm.desk > 0) dockExtraBtns += `<button type="button" class="btn" id="resumeBmBtn">继续整理</button>`;
       dockExtraBtns += `<button type="button" class="btn" id="exportBmHomeBtn">导出干净书签</button>`;
     }
 
     const dockSub = state.bmItems.length > 0
-      ? `上次书签还有 ${bm.desk} 张在桌上（没理完也会原样保留）。支持 Chrome、Edge 等导出的 HTML。`
-      : '支持 Chrome、Edge 等主流浏览器导出的书签 HTML。理完下载新文件，导回浏览器。';
+      ? `上次导入的书签还有 ${bm.desk} 张未处理（未处理项导出时会原样保留）。支持 Chrome、Edge 等导出的 HTML 文件。`
+      : '支持 Chrome、Edge 等主流浏览器导出的书签 HTML 文件。整理后下载新文件即可导回浏览器。';
 
     return `<div class="shell home-wrap">
       <div class="topbar">
@@ -398,8 +404,8 @@
             <span class="mini-key"><b>↑</b>合并</span>
             <span class="mini-key"><b>→</b>留下</span>
           </div>
-          <button type="button" class="icon-btn" id="fxSettingsHomeBtn" aria-label="效果开关" title="效果开关（粒子/音阶/计数）">${slidersSvg()}</button>
-          <button type="button" class="icon-btn" id="soundToggleBtn" aria-label="${state.sound ? '关闭音效' : '开启音效'}" title="${state.sound ? '音效已开' : '音效已关'}">${soundSvg(state.sound)}</button>
+          <button type="button" class="icon-btn" id="fxSettingsHomeBtn" aria-label="效果开关" title="效果开关">${slidersSvg()}</button>
+          <button type="button" class="icon-btn" id="soundToggleBtn" data-sound="${state.sound ? 'on' : 'off'}" aria-label="${state.sound ? '关闭音效' : '开启音效'}" title="${state.sound ? '关闭音效' : '开启音效'}">${soundSvg(state.sound)}</button>
           <button type="button" class="icon-btn" id="aboutBtn" aria-label="玩法说明" title="玩法说明">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01" stroke-linecap="round"/></svg>
           </button>
@@ -408,33 +414,33 @@
 
       <div class="hero">
         <h1>把「万一有用」<span class="pair-punct">，</span>换成「现在轻松」<span class="pair-punct">。</span></h1>
-        <p>方向键 <strong>←</strong> 丢掉、<strong>↑</strong> 合并、<strong>→</strong> 留下；也可以拖拽卡片或直接点下面的大键帽。</p>
+        <p>方向键 <strong>←</strong> 丢掉、<strong>↑</strong> 合并、<strong>→</strong> 留下；也可以拖拽卡片或点击下方的操作按钮。</p>
       </div>
 
-      <div class="section-head"><h2>人间真实卡包</h2><span>不用导入，点开就丢</span></div>
+      <div class="section-head"><h2>内置卡包</h2><span>无需导入文件，直接开始</span></div>
       <div class="packs-grid">${packsHtml}</div>
 
       <div class="import-card import-dock" id="importDropZone">
         <div class="import-dock-info">
-          <div class="dock-title">修剪浏览器收藏夹 <span class="dock-lock">纯本地读取 · 不上传文件 · 不要账号</span></div>
+          <div class="dock-title">整理浏览器收藏夹 <span class="dock-lock">本地处理 · 不上传文件 · 无需账号</span></div>
           <p class="import-sub">${esc(dockSub)}</p>
         </div>
         <div class="import-dock-actions">
           ${dockExtraBtns}
           <button type="button" class="btn btn-primary" id="pickFileBtn">导入书签 HTML</button>
-          <button type="button" class="btn" id="demoBmBtn">用演示书签试试</button>
-          <button type="button" class="link-btn" id="exportGuideBtn">怎么导出书签？</button>
+          <button type="button" class="btn" id="demoBmBtn">使用演示书签</button>
+          <button type="button" class="link-btn" id="exportGuideBtn">书签导出方法</button>
         </div>
       </div>
 
-      <div class="home-foot">没有打卡，没有红点，也不催你清完。<button type="button" class="link-btn" id="aboutBtn2">为什么是「松手」？</button></div>
+      <div class="home-foot">本地运行，不收集数据。<button type="button" class="link-btn" id="aboutBtn2">使用说明</button></div>
     </div>`;
   }
 
   function soundSvg(on) {
     return on
-      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>'
-      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>';
+      ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6"/><path d="M16 9l6 6"/></svg>';
   }
 
   /* ================= 渲染：修剪台 ================= */
@@ -448,9 +454,9 @@
     const headItem = unit.items[0];
     const n = unit.items.length;
     const isStack = unit.type === 'stack';
-    const unitLabelHtml = state.session.expandedStackId !== null
-      ? '单张看 · 这一摞还剩 <strong>' + unit.remainingInStack + '</strong> 张'
-      : '这一摞 · <strong>' + n + '</strong> 张';
+    const unitLabelHtml = state.session.singleMode
+      ? '单张处理 · 当前分组剩余 <strong>' + unit.remainingInStack + '</strong> 张'
+      : '当前分组 · 共 <strong>' + n + '</strong> 张';
 
     const tagsHtml = renderTags(headItem);
     const yrRange = isStack ? stackYearRange(unit.items) : '';
@@ -462,12 +468,12 @@
       const others = unit.items.slice(1);
       if (state.session.peek) {
         bodyExtra = `<div class="stack-more">
-          <div class="stack-more-label">这一摞的全部 ${n} 张：</div>
+          <div class="stack-more-label">当前分组的全部 ${n} 张：</div>
           <div class="stack-full-list">${unit.items.map(it => `<div class="stack-line">${esc(it.title)}</div>`).join('')}</div>
         </div>`;
       } else {
         bodyExtra = `<div class="stack-more">
-          <div class="stack-more-label">这一摞里还有：</div>
+          <div class="stack-more-label">同组其他内容：</div>
           ${others.slice(0, 3).map((it, idx) => `<div class="stack-line${idx >= 2 ? ' opt-line' : ''}">${esc(it.title)}</div>`).join('')}
           ${others.length > 3 ? `<div class="stack-line opt-line" style="color:var(--ink-3)">另外还有 ${others.length - 3} 张</div>` : ''}
         </div>`;
@@ -475,14 +481,10 @@
     } else {
       if (headItem.note) bodyExtra = `<div class="stack-quote">${esc(headItem.note)}</div>`;
       else if (state.session.mode === 'bookmark' && headItem.url) bodyExtra = `<div class="stack-url">${esc(headItem.url)}</div>`;
-      else bodyExtra = `<div class="stack-quote">不用替它找完美的分类，这一刻的感觉最准。</div>`;
+      else bodyExtra = `<div class="stack-quote">无需纠结分类归属，按当前需要保留或移除即可。</div>`;
     }
 
-    const secLeftBtn = isStack
-      ? `<button type="button" class="sec-btn" id="expandStackBtn">拆开一张张看（共 ${n} 张）</button>`
-      : (state.session.expandedStackId !== null
-          ? `<button type="button" class="sec-btn" id="collapseStackBtn">剩下的按整摞处理</button>`
-          : `<span></span>`);
+    const secLeftBtn = `<button type="button" class="sec-btn" id="modeToggleBtn">${state.session.singleMode ? '切换为整组处理' : '切换为单张处理'}</button>`;
 
     const stickerChips = getStickerSuggestions(headItem);
     const stickerHtml = state.session.stickerOpen ? `
@@ -521,8 +523,8 @@
           <div class="hud-stat hud-big" id="hudDroppedWrap" ${state.prefs.fxDroppedBig ? '' : 'hidden'}>
             <span class="hud-label">已卸下</span><span class="hud-num drop-num" id="hudDropped">${droppedSession}</span>
           </div>
-          <div class="combo-badge" id="comboBadge" ${(state.prefs.fxComboPitch && st >= 2) ? '' : 'hidden'}>${state.prefs.fxComboPitch && st >= 2 ? '连击 ×' + st : ''}</div>
-          <button type="button" class="icon-btn" id="soundToggleWorkBtn" aria-label="切换音效" title="${state.sound ? '音效已开' : '音效已关'}">${soundSvg(state.sound)}</button>
+          <div class="combo-badge" id="comboBadge" ${(state.prefs.fxComboPitch && st >= 2) ? '' : 'hidden'}>${state.prefs.fxComboPitch && st >= 2 ? comboBadgeText() : ''}</div>
+          <button type="button" class="icon-btn" id="soundToggleWorkBtn" data-sound="${state.sound ? 'on' : 'off'}" aria-label="${state.sound ? '关闭音效' : '开启音效'}" title="${state.sound ? '关闭音效' : '开启音效'}">${soundSvg(state.sound)}</button>
           <button type="button" class="icon-btn" id="fxSettingsBtn" aria-label="效果开关" title="效果开关">${slidersSvg()}</button>
           <button type="button" class="finish-btn" id="finishBtn" title="收工（快捷键 Esc）">收工</button>
         </div>
@@ -533,7 +535,7 @@
         <div class="center-stage">
           <div class="unit-bar">
             <span class="unit-count">${unitLabelHtml}</span>
-            ${isStack ? `<button type="button" class="peek-toggle" id="peekBtn">${state.session.peek ? '收起明细' : '翻看这一摞'}</button>` : ''}
+            ${isStack ? `<button type="button" class="peek-toggle" id="peekBtn">${state.session.peek ? '收起列表' : '查看全部'}</button>` : ''}
           </div>
           <div class="card-stack" id="cardStack">
             <div class="ghost-card g2"></div>
@@ -579,7 +581,7 @@
         </div>
         <div class="action-secondary">
           ${secLeftBtn}
-          <div class="key-hints">← 丢掉 · ↑ 合并 · → 留下 · Esc 收工</div>
+          <div class="key-hints">← 丢掉${state.session.singleMode ? '' : ' · ↑ 合并'} · → 留下 · Esc 结束</div>
           <button type="button" class="sec-btn" id="toggleStickerBtn">${state.session.stickerOpen ? '收起标签' : '加标签（可选）'}</button>
         </div>
         ${stickerHtml}
@@ -612,7 +614,7 @@
     const tagsLine = parts.length ? parts.join(sep) : '';
     const manualHtml = manual.length ? `<span class="manual-tag-text">你贴的标签：${esc(manual.join('、'))}</span>` : '';
     const mainLine = (tagsLine || manualHtml) ? `<div class="card-tags">${tagsLine}${manualHtml}</div>` : '';
-    const crossNote = tags.length >= 3 ? `<div class="tag-cross-note">已经跨了 ${tags.length} 个分类，不用硬塞进一格。</div>` : '';
+    const crossNote = tags.length >= 3 ? `<div class="tag-cross-note">这条内容涉及 ${tags.length} 个分类标签，可以不强行归类。</div>` : '';
     return mainLine + crossNote;
   }
 
@@ -634,16 +636,14 @@
     document.getElementById('finishBtn').onclick = () => finishSession(false);
 
     document.getElementById('backHomeBtn').onclick = () => { state.screen = 'home'; render(); };
-    document.getElementById('soundToggleWorkBtn').onclick = () => { toggleSound(); renderWork(); };
+    document.getElementById('soundToggleWorkBtn').onclick = () => { toggleSound(); };
     document.getElementById('fxSettingsBtn').onclick = openFxSettings;
 
     const peekBtn = document.getElementById('peekBtn');
     if (peekBtn) peekBtn.onclick = (e) => { e.stopPropagation(); state.session.peek = !state.session.peek; renderWork(); };
 
-    const expandBtn = document.getElementById('expandStackBtn');
-    if (expandBtn) expandBtn.onclick = () => { state.session.expandedStackId = unit.stackId; state.session.peek = false; SFX.softClick(); renderWork(); };
-    const collapseBtn = document.getElementById('collapseStackBtn');
-    if (collapseBtn) collapseBtn.onclick = () => { state.session.expandedStackId = null; state.session.peek = false; SFX.softClick(); renderWork(); };
+    const modeBtn = document.getElementById('modeToggleBtn');
+    if (modeBtn) modeBtn.onclick = () => { state.session.singleMode = !state.session.singleMode; state.session.expandedStackId = null; state.session.peek = false; SFX.softClick(); renderWork(); };
 
     document.getElementById('toggleStickerBtn').onclick = () => { state.session.stickerOpen = !state.session.stickerOpen; renderWork(); };
     const closeSticker = document.getElementById('closeStickerBtn');
@@ -764,23 +764,23 @@
   function computeFactLine(stats) {
     const { droppedItems, mergeGroupsCount, mergedCardsCount, untouchedItems } = stats;
     if (!droppedItems.length && !mergeGroupsCount) {
-      return droppedItems.length === 0 && stats.keptItems.length === 0 ? '今天一刀未动，桌面也还是你的。' : '你把它们都留下了——认真挑过的留下，也是减法。';
+      return droppedItems.length === 0 && stats.keptItems.length === 0 ? '本次没有移除任何内容。' : '本次保留的内容均经过手动选择。';
     }
     const curYear = new Date(now()).getFullYear();
     const years = droppedItems.map(i => i.year).filter(Boolean);
     if (droppedItems.length && years.length) {
       const avgAge = years.reduce((s, y) => s + Math.max(0, curYear - y), 0) / years.length;
       const oldest = Math.min(...years);
-      const avgText = avgAge >= 1 ? '平均已经在收藏夹里躺了 <strong>' + avgAge.toFixed(1) + ' 年</strong>' : '已经在收藏夹里躺了几个月';
-      return '事实：你丢掉的这 ' + droppedItems.length + ' 件，' + avgText + '（最早的来自 ' + oldest + ' 年）。它们再也不会在深夜提醒你该学习了。';
+      const avgText = avgAge >= 1 ? '平均已在收藏夹中存放了 <strong>' + avgAge.toFixed(1) + ' 年</strong>' : '存放时间不足一年';
+      return '数据小结：本次移除的 ' + droppedItems.length + ' 条内容，' + avgText + '（最早收藏于 ' + oldest + ' 年），现已移出常用列表。';
     }
     if (droppedItems.length) {
-      return '事实：你一口气丢出了 ' + droppedItems.length + ' 个「以后再说」，换成了实打实的桌面空位。';
+      return '数据小结：本次移除了 ' + droppedItems.length + ' 条内容，列表总数相应减少。';
     }
     if (mergeGroupsCount > 0) {
-      return '事实：' + mergedCardsCount + ' 张重复的卡被压成了 ' + mergeGroupsCount + ' 组，要面对的数目实实在在少了。';
+      return '数据小结：' + mergedCardsCount + ' 条重复内容已合并为 ' + mergeGroupsCount + ' 组。';
     }
-    return '剩下的没有动的都还在原处。';
+    return '未处理的内容已原样保留。';
   }
 
   function renderDone(autoFinished) {
@@ -802,7 +802,7 @@
     if (dropCount === 0 && keepCount === 0 && mergeGroupsCount === 0) {
       subText = autoFinished ? '桌面已经空出来了。' : '没理几张也没关系，随时停在这里就好。';
     } else if (dropCount > 0) {
-      subText = '丢掉的已经封进箱子，30 天内随时能反悔。';
+      subText = '已移除的内容放入暂存箱，保留 30 天，期间可以恢复。';
     } else {
       subText = '留下的都是你认真挑过的，这就够了。';
     }
@@ -818,7 +818,7 @@
         <div class="stat-box">
           <div class="stat-num drop" id="statDrop">${dropCount}</div>
           <div class="stat-label">丢掉了</div>
-          <div class="stat-note">${dropCount ? '箱子封存，可反悔' : '一件也没丢'}</div>
+          <div class="stat-note">${dropCount ? '暂存 30 天可恢复' : '一件也没丢'}</div>
         </div>
         <div class="stat-box">
           <div class="stat-num" id="statMerge">${mergeGroupsCount}</div>
@@ -841,16 +841,16 @@
 
       <div class="done-actions">
         ${hasBookmarkMode ? `<button type="button" class="btn btn-primary" id="exportBmDoneBtn">导出干净书签 HTML（${exportCount} 条）</button>` : ''}
-        ${!hasBookmarkMode && remainingDesk > 0 ? `<button type="button" class="btn btn-primary" id="continueSessionBtn">再来一小摞（还有 ${remainingDesk} 张）</button>` : ''}
+        ${!hasBookmarkMode && remainingDesk > 0 ? `<button type="button" class="btn btn-primary" id="continueSessionBtn">继续处理剩余（${remainingDesk} 张）</button>` : ''}
         <button type="button" class="btn ${hasBookmarkMode || remainingDesk > 0 ? '' : 'btn-primary'}" id="goLiveBtn">收工，去生活</button>
       </div>
-      ${hasBookmarkMode ? `<div class="export-note">未动的书签全部保留${coldCount ? '，箱子里的 ' + coldCount + ' 张不会写入（可捞回）' : ''}。合并的组会装进同一个小文件夹，链接一个不丢。</div>` : ''}
+      ${hasBookmarkMode ? `<div class="export-note">未动的书签全部保留${coldCount ? '，暂存箱中的 ' + coldCount + ' 张不会写入（可恢复）' : ''}。合并的组会装进同一个小文件夹，链接一个不丢。</div>` : ''}
 
       <div class="done-links">
-        ${hasBookmarkMode && remainingDesk > 0 ? `<button type="button" class="link-btn" id="continueSessionBtn">还没理完，再端一小摞（剩 ${remainingDesk} 张）</button>` : ''}
+        ${hasBookmarkMode && remainingDesk > 0 ? `<button type="button" class="link-btn" id="continueSessionBtn">继续处理剩余内容（${remainingDesk} 张）</button>` : ''}
         ${!hasBookmarkMode ? `<button type="button" class="link-btn" id="copySummaryBtn">复制这次的取舍小结</button>` : ''}
-        ${cs.total > 0 ? `<button type="button" class="link-btn" id="doneOpenBoxBtn">去看看封箱（共 ${cs.total} 件${cs.expiredItems ? '，其中 ' + cs.expiredItems + ' 件已满 30 天' : ''}）</button>` : ''}
-        ${cs.total > 0 ? `<button type="button" class="link-btn" id="quickFastForwardBtn" title="原型专用：把时间快进到 30 天后" style="color:var(--ink-3);text-decoration:none">原型测试：快进到 30 天后体验回访</button>` : ''}
+        ${cs.total > 0 ? `<button type="button" class="link-btn" id="doneOpenBoxBtn">查看暂存箱（${cs.total} 件${cs.expiredItems ? '，含已到期 ' + cs.expiredItems + ' 件' : ''}）</button>` : ''}
+        ${cs.total > 0 ? `<button type="button" class="link-btn" id="quickFastForwardBtn" title="测试功能：将时间快进到 30 天后" style="color:var(--ink-3);text-decoration:none">测试功能：将时间快进到 30 天后</button>` : ''}
       </div>
       <div class="done-keyhint" style="display:none" id="doneKeyHint">按 Enter 再来一小摞 · 按 Esc 回首页</div>
     </div>`;
@@ -889,16 +889,16 @@
 
     let listHtml = '';
     if (state.boxOpen) {
-      listHtml = `<div class="section-head"><h2>箱子里装着什么</h2><span>捞回后直接算留下</span></div>
+      listHtml = `<div class="section-head"><h2>暂存内容列表</h2><span>恢复后标记为保留</span></div>
       <div class="cold-list">
         ${cs.entries.map(e => `<div class="cold-entry">
           <div class="cold-entry-head">
             <span class="cold-entry-title">${esc(e.label)} · ${e.items.length} 件</span>
-            <span class="cold-entry-date">${e.dueAt <= now() ? '已到期' : Math.max(0, Math.ceil((e.dueAt - now()) / DAY_MS)) + ' 天后清走'}</span>
+            <span class="cold-entry-date">${e.dueAt <= now() ? '已到保留期限' : '剩余保留 ' + Math.max(0, Math.ceil((e.dueAt - now()) / DAY_MS)) + ' 天'}</span>
           </div>
           ${e.items.map((it, idx) => `<div class="cold-item-row">
             <span class="cold-item-name">${esc(it.title)}</span>
-            <button type="button" class="rescue-btn" data-rescue-box="${e.id}" data-rescue-idx="${idx}">捞回</button>
+            <button type="button" class="rescue-btn" data-rescue-box="${e.id}" data-rescue-idx="${idx}">恢复</button>
           </div>`).join('')}
         </div>`).join('')}
       </div>`;
@@ -906,45 +906,45 @@
 
     document.getElementById('app').innerHTML = `<div class="shell box-wrap">
       <div class="topbar" style="margin-bottom:8px">
-        <button type="button" class="btn btn-ghost" id="boxBackBtn" style="padding-left:4px">← 回去</button>
-        <span style="font-size:var(--fs-meta);color:var(--ink-3)">默认封死，不翻旧账</span>
+        <button type="button" class="btn btn-ghost" id="boxBackBtn" style="padding-left:4px">← 返回</button>
+        <span style="font-size:var(--fs-meta);color:var(--ink-3)">默认保留期限 30 天</span>
       </div>
 
       <div class="box-hero">
-        ${boxSvg(state.boxOpen || hasExpired)}
-        <h1 class="box-count">封箱里有 ${cs.total} 件</h1>
+        ${boxSvg(state.boxOpen)}
+        <h1 class="box-count">暂存箱（${cs.total} 件）</h1>
         ${cs.total === 0 ? `
-          <p class="box-question">箱子是空的。</p>
-          <p class="box-sub">干干净净，连箱子也不用惦记。</p>
+          <p class="box-question">暂存箱为空。</p>
+          <p class="box-sub">当前没有处于保留期内的内容。</p>
         ` : hasExpired ? `
-          <p class="box-question">有 ${cs.expiredItems} 件已经躺满 30 天。<br>这段时间，你想过它们吗？</p>
-          <p class="box-sub">没想起来的，就不会再来打扰你了。</p>
+          <p class="box-question">有 ${cs.expiredItems} 件内容已满 30 天。<br>是否确认清除？</p>
+          <p class="box-sub">清除后无法恢复；如需继续保留，可以选择延长保留期。</p>
         ` : `
-          <p class="box-question">它们正在睡觉，不占桌面。</p>
-          <p class="box-sub">最近的箱子约 ${cs.minDays} 天后躺满 30 天。<br>不会弹窗催你，下次来时轻轻问一句。</p>
+          <p class="box-question">内容处于保留期内。</p>
+          <p class="box-sub">最近的批次约 ${cs.minDays} 天后到期。期间可以随时恢复，或延长保留时间。</p>
         `}
       </div>
 
       <div class="box-panel">
         ${cs.total > 0 ? `<div class="box-actions">
-          ${hasExpired ? `<button type="button" class="btn btn-danger" id="clearExpiredBtn">一起清走这 ${cs.expiredItems} 件到期的</button>` : ''}
-          <button type="button" class="btn ${hasExpired ? '' : 'btn-primary'}" id="clearAllBoxBtn">${hasExpired ? '把全部 ' + cs.total + ' 件一起清走' : '把箱子里 ' + cs.total + ' 件一起清走'}</button>
-          <button type="button" class="link-btn" id="resealBtn">再封 30 天，先不处理</button>
-          <button type="button" class="link-btn" id="toggleBoxOpenBtn">${state.boxOpen ? '合上箱子，不看了' : '反悔了？开箱捞几件'}</button>
-        </div>` : `<button type="button" class="btn btn-primary" style="width:100%" id="emptyBackHomeBtn">收工回首页</button>`}
+          ${hasExpired ? `<button type="button" class="btn btn-danger" id="clearExpiredBtn">清除已到期的 ${cs.expiredItems} 件</button>` : ''}
+          <button type="button" class="btn ${hasExpired ? '' : 'btn-primary'}" id="clearAllBoxBtn">清空暂存箱（${cs.total} 件）</button>
+          <button type="button" class="link-btn" id="resealBtn">延长保留 30 天</button>
+          <button type="button" class="link-btn" id="toggleBoxOpenBtn">${state.boxOpen ? '收起列表' : '查看内容并恢复'}</button>
+        </div>` : `<button type="button" class="btn btn-primary" style="width:100%" id="emptyBackHomeBtn">返回首页</button>`}
       </div>
 
-      ${state.boxOpen && cs.total > 0 ? `<p class="rescue-note">捞回的书签会直接算「留下」，导出时写回文件，不会再跑回桌上烦你。</p>` : ''}
+      ${state.boxOpen && cs.total > 0 ? `<p class="rescue-note">恢复后的内容会标记为「留下」，导出书签时会一并包含。</p>` : ''}
       ${listHtml}
 
       ${state.prefs.simOffset > 0 ? `<div class="prototype-tools" style="margin-top:16px">
-        <div class="pt-label"><span>原型时间提示</span></div>
-        <div class="pt-body">你使用了时间快进，当前处于模拟的未来时间。箱子清空后可以校准回真实时间。</div>
-        <div class="pt-btns"><button type="button" class="pt-btn" id="resetTimeBtn">校准回真实时间</button></div>
+        <div class="pt-label"><span>模拟时间提示</span></div>
+        <div class="pt-body">当前处于快进后的模拟时间。清空暂存箱后可以校准回真实时间。</div>
+        <div class="pt-btns"><button type="button" class="pt-btn" id="resetTimeBtn">恢复当前时间</button></div>
       </div>` : ''}
 
       <div style="text-align:center;margin-top:22px">
-        <button type="button" class="link-btn" id="simExpireBtn" style="color:var(--ink-3);text-decoration:none">原型测试：快进到 30 天后体验回访清箱</button>
+        <button type="button" class="link-btn" id="simExpireBtn" style="color:var(--ink-3);text-decoration:none">测试功能：将时间快进到 30 天后</button>
       </div>
     </div>`;
 
@@ -966,7 +966,7 @@
       SFX.clearBox();
       renderBox();
       FX.celebrate();
-      showToast('清走了 ' + count + ' 件，是真的干净了', null);
+      showToast('已清除 ' + count + ' 件到期内容', null);
     };
 
     const clearAllBoxBtn = document.getElementById('clearAllBoxBtn');
@@ -979,7 +979,7 @@
       SFX.clearBox();
       renderBox();
       FX.celebrate();
-      showToast('把 ' + count + ' 件一起丢掉了', null);
+      showToast('已清空暂存箱（' + count + ' 件）', null);
     };
 
     const resealBtn = document.getElementById('resealBtn');
@@ -988,7 +988,7 @@
       saveBoxes();
       SFX.softClick();
       renderBox();
-      showToast('又封好了，30 天后再问它', null);
+      showToast('已延长保留 30 天', null);
     };
 
     document.querySelectorAll('[data-rescue-box]').forEach(btn => {
@@ -1016,7 +1016,7 @@
         saveBoxes();
         SFX.keep();
         renderBox();
-        showToast('已捞回：放回「留下」里了', null);
+        showToast('已恢复该内容', null);
       };
     });
 
@@ -1032,7 +1032,7 @@
       state.prefs.simOffset = 0;
       savePrefs();
       renderBox();
-      showToast('已校准回真实时间', null);
+      showToast('已恢复当前时间', null);
     };
   }
 
@@ -1075,7 +1075,7 @@
 
   function loadParsedBookmarks(parsed, label) {
     if (state.bmItems.length && bmStats().desk !== state.bmItems.length) {
-      if (!window.confirm('导入新书签会替换当前书签修剪台的数据（封箱里的东西会保留）。继续吗？')) return;
+      if (!window.confirm('导入新书签会替换当前暂存中的书签列表（暂存箱中的内容不受影响）。是否继续？')) return;
     }
     state.bmItems = clusterBookmarks(parsed);
     saveBm();
@@ -1084,7 +1084,7 @@
     state.prefs.simOffset = 0;
     savePrefs();
     renderWork();
-    showToast('已从本地整理好桌面：' + state.bmItems.length + ' 条书签端上来了一小摞', null);
+    showToast('已导入 ' + state.bmItems.length + ' 条书签', null);
   }
 
   function openSheet(html) {
@@ -1114,15 +1114,15 @@
   }
 
   function openAbout() {
-    openSheet(`<h3>为什么是「松手」？</h3>
-      <p>收藏往往像写给未来自己的欠条：“我以后会看的。” 所以丢掉书签、取消收藏的爽感，不只是变整齐，而是<strong>核销欠条、关掉后台进程</strong>。</p>
+    openSheet(`<h3>使用说明</h3>
+      <p>「松手」用于整理浏览器书签或练习分类与筛选。核心原则是：<strong>先处理，不强迫分类</strong>。</p>
       <ol>
-        <li><strong>丢掉、留下、合并，都不用先选分类</strong>：跨界的内容可以加多个标签，也可以直接选「不必分清」。</li>
-        <li><strong>方向键就是你的刀</strong>：← 丢掉，↑ 合并，→ 留下，Esc 收工。屏幕上的键帽会跟着你的键盘一起沉下去。为防止误触，长按连发不生效。</li>
-        <li><strong>封箱冷藏，不做电子坟墓</strong>：左滑不是立刻永别，而是先封箱 30 天。箱子默认封死，不鼓励你去怀旧；到期只问一句“这 30 天你想过它吗”。</li>
-        <li><strong>合并是精简，不是丢失</strong>：几篇同质教程合并成一组；导出书签时它们会装进同一个小文件夹，原链接一个都不丢。</li>
+        <li><strong>方向键操作</strong>：← 丢掉、↑ 合并、→ 留下，Esc 结束。内置卡包默认按单张处理，点击下方「切换为整组处理」可以按组批量操作。长按方向键不会连续触发，防止误删。</li>
+        <li><strong>30 天保留期</strong>：移除的内容先放入暂存箱保留 30 天，期间可以随时恢复或延长保留时间，到期后可集中清除。</li>
+        <li><strong>书签本地导入导出</strong>：导入浏览器导出的 HTML 文件后，未处理的书签会原样保留；合并的内容在导出时会放入同一子文件夹，不丢失链接。</li>
+        <li><strong>五声音阶测试</strong>：在单张处理模式下连续按 ← 丢掉卡片，音调会按五声音阶变化，顶部会显示当前连击数与音名。</li>
       </ol>
-      <p class="fine-print">右上角滑杆图标可以单独开关「粒子冲击波 / 连击音阶 / 剩余数下掉 / 已卸下大数字」，边玩边找最顺手的组合。真实书签全程只在本地处理。</p>`);
+      <p class="fine-print">音效按钮（喇叭图标）控制全部声音开关；旁边的滑杆图标可分别开关粒子效果、连击音阶和两个计数显示。书签数据全程只在本地浏览器处理。</p>`);
   }
 
   function openFxSettings() {
@@ -1133,7 +1133,7 @@
       ['fxDroppedBig', '巨大「已卸下」猛跳计数', '顶部常驻琥珀色大数字，只报减掉的功劳', 'fxToggleDropped']
     ];
     openSheet(`<h3>效果开关</h3>
-      <p style="margin:0 0 10px">四个效果都给你做上了。建议开着试一轮，再逐个关掉对比——留下让你真爽的那个，砍掉的我们之后不留。</p>
+      <p style="margin:0 0 10px">以下四项效果可以独立开启或关闭，设置会自动保存在当前浏览器中。</p>
       <div class="fx-list">
         ${fxRows.map(([key, name, desc, id]) => `<div class="fx-row">
           <div class="fx-info"><div class="fx-name">${name}</div><div class="fx-desc">${desc}</div></div>
@@ -1178,11 +1178,30 @@
     document.getElementById('toast').classList.remove('show');
   }
 
+  function refreshSoundButtons() {
+    ['soundToggleBtn', 'soundToggleWorkBtn'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.dataset.sound = state.sound ? 'on' : 'off';
+      btn.innerHTML = soundSvg(state.sound);
+      btn.title = state.sound ? '关闭音效' : '开启音效';
+      btn.setAttribute('aria-label', btn.title);
+    });
+  }
+
+  function comboBadgeText() {
+    const s = currentStreak();
+    if (s < 2) return '';
+    const noteObj = pentaNoteFor(s);
+    return '连击 ×' + s + (noteObj ? ' · ' + noteObj.n : '');
+  }
+
   function toggleSound() {
     state.sound = !state.sound;
     savePrefs();
+    refreshSoundButtons();
     if (state.sound) { unlockAudio(); SFX.softClick(); }
-    showToast(state.sound ? '音效已打开' : '音效已静音', null);
+    showToast(state.sound ? '音效已开启' : '音效已关闭', null);
   }
 
   function copyText(text) {
@@ -1226,7 +1245,7 @@
         renderWork();
       };
     });
-    document.getElementById('soundToggleBtn').onclick = () => { toggleSound(); renderHome(); };
+    document.getElementById('soundToggleBtn').onclick = () => { toggleSound(); };
     document.getElementById('fxSettingsHomeBtn').onclick = openFxSettings;
     document.getElementById('aboutBtn').onclick = openAbout;
     document.getElementById('aboutBtn2').onclick = openAbout;
@@ -1282,9 +1301,9 @@
         unlockAudio();
         const btnId = KEY_TO_BTN[e.key];
         pressKeyCap(btnId, true);
-        if (btnId === 'btnDrop') actionDrop();
-        else if (btnId === 'btnKeep') actionKeep();
-        else actionMerge();
+        if (btnId === 'btnDrop') actionDrop(true);
+        else if (btnId === 'btnKeep') actionKeep(true);
+        else actionMerge(true);
       }
       return;
     }
