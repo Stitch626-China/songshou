@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070707">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%23C43428'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' fill='%23FFFFFF' font-family='serif' font-weight='bold'%3E%E6%9D%BE%3C/text%3E%3C/svg%3E">
+<title>松手 · 把「万一有用」，换成「现在轻松」</title>
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="app"></main>
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
+
+  <div class="sheet-backdrop" id="sheetBackdrop" role="dialog" aria-modal="true">
+    <div class="sheet" id="sheetBody"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button id="toastAction" type="button" style="display:none"></button>
+  </div>
+
+  <input type="file" id="bmFileInput" accept=".html,.htm,text/html" style="display:none">
+
+<script src="js/data.js"></script>
+<script src="js/core.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
