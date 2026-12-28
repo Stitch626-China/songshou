@@ -513,3 +513,25 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
+
+/* 扩展直连面板 */
+.ext-direct-card { background: #0D0E12; border: 1px solid rgba(255, 170, 69, 0.28); border-radius: 16px; padding: 20px 24px; margin-bottom: 20px; }
+.ext-direct-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.ext-direct-title { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.ext-direct-sub { font-size: 13px; color: var(--ink-3); font-weight: 400; }
+.ext-dot { width: 8px; height: 8px; border-radius: 50%; background: #FFAA45; box-shadow: 0 0 10px rgba(255, 170, 69, .55); flex-shrink: 0; }
+.ext-entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ext-entry { text-align: left; background: #14161C; border: 1px solid rgba(255,255,255,.07); border-radius: 12px; padding: 16px; cursor: pointer; transition: border-color .15s, transform .15s; display: flex; flex-direction: column; gap: 8px; font-family: 'SongshouSans', sans-serif; }
+.ext-entry:hover { border-color: rgba(255,170,69,.5); transform: translateY(-1px); }
+.ext-entry-name { font-size: 20px; font-weight: 600; color: var(--ink); }
+.ext-entry-desc { font-size: 13px; line-height: 1.6; color: var(--ink-2); min-height: 2.6em; }
+.ext-entry-cta { font-size: 13px; color: #FFAA45; font-weight: 600; }
+.ext-folder-list { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.ext-folder-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; background: #14161C; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; color: var(--ink); cursor: pointer; text-align: left; font-family: 'SongshouSans', sans-serif; }
+.ext-folder-row:hover { border-color: rgba(255,170,69,.45); }
+.ext-folder-title { font-size: 15px; word-break: break-all; }
+.ext-folder-count { font-size: 13px; color: #FFAA45; white-space: nowrap; }
+@media (max-width: 900px) {
+  .ext-entry-grid { grid-template-columns: 1fr; }
+  .ext-entry-desc { min-height: 0; }
+}

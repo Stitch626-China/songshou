@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "松手 · 收藏夹断舍离",
+  "short_name": "松手",
+  "version": "0.2.0",
+  "description": "直接在浏览器内清理重复书签与陈年收藏，滑卡与音效反馈，暂存箱保留 30 天可恢复，无需导出导入 HTML。",
+  "permissions": ["bookmarks", "storage"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "松手：打开书签修剪台（Alt+Shift+S）",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "open-workbench": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "打开松手书签修剪台"
+    }
+  }
+}
